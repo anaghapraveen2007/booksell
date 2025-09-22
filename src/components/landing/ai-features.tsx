@@ -1,10 +1,11 @@
 "use client";
 
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Loader2, Wand2, BookOpen, Tag, DraftingCompass } from 'lucide-react';
+import { Loader2, Wand2, BookOpen, Tag, DraftingCompass, Upload, Scissors } from 'lucide-react';
+import Image from 'next/image';
 import { Button } from '@/components/ui/button';
 import {
   Form,
@@ -26,6 +27,10 @@ import {
   generateListingFromStudentData,
   GenerateListingFromStudentDataOutput,
 } from '@/ai/flows/generate-listing-from-student-data';
+import {
+  backgroundRemoval,
+  BackgroundRemovalOutput,
+} from '@/ai/flows/background-removal';
 import { useToast } from '@/hooks/use-toast';
 
 const RecommendationsSchema = z.object({
@@ -38,12 +43,22 @@ const ListingSchema = z.object({
   commonItems: z.string().min(3, 'Please enter at least one common item.'),
 });
 
+const BackgroundRemovalSchema = z.object({
+  image: z.any(),
+});
+
+
 export default function AiFeatures() {
   const [recommendations, setRecommendations] = useState<PersonalizedProductRecommendationsOutput | null>(null);
   const [listing, setListing] = useState<GenerateListingFromStudentDataOutput | null>(null);
   const [isRecsLoading, setIsRecsLoading] = useState(false);
   const [isListingLoading, setIsListingLoading] = useState(false);
   const { toast } = useToast();
+
+  const [bgRemovalResult, setBgRemovalResult] = useState<BackgroundRemovalOutput | null>(null);
+  const [isBgRemovalLoading, setIsBgRemovalLoading] = useState(false);
+  const [uploadedImage, setUploadedImage] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const recsForm = useForm<z.infer<typeof RecommendationsSchema>>({
     resolver: zodResolver(RecommendationsSchema),
@@ -59,6 +74,10 @@ export default function AiFeatures() {
       courseList: '',
       commonItems: '',
     },
+  });
+
+  const bgRemovalForm = useForm<z.infer<typeof BackgroundRemovalSchema>>({
+    resolver: zodResolver(BackgroundRemovalSchema),
   });
 
   const onRecsSubmit = async (values: z.infer<typeof RecommendationsSchema>) => {
@@ -103,6 +122,46 @@ export default function AiFeatures() {
     }
   };
 
+  const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (file) {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        setUploadedImage(reader.result as string);
+        setBgRemovalResult(null);
+      };
+      reader.readAsDataURL(file);
+    }
+  };
+
+  const onBgRemovalSubmit = async () => {
+    if (!uploadedImage) {
+      toast({
+        title: 'No Image',
+        description: 'Please upload an image first.',
+        variant: 'destructive',
+      });
+      return;
+    }
+    setIsBgRemovalLoading(true);
+    setBgRemovalResult(null);
+    try {
+      const result = await backgroundRemoval({
+        photoDataUri: uploadedImage,
+      });
+      setBgRemovalResult(result);
+    } catch (error) {
+      console.error(error);
+      toast({
+        title: 'Error',
+        description: 'Failed to remove background. Please try again.',
+        variant: 'destructive',
+      });
+    } finally {
+      setIsBgRemovalLoading(false);
+    }
+  };
+
   return (
     <section id="ai-features" className="py-16 sm:py-24">
       <div className="container mx-auto px-4">
@@ -116,9 +175,10 @@ export default function AiFeatures() {
         </div>
 
         <Tabs defaultValue="recommendations" className="mt-12 mx-auto max-w-4xl">
-          <TabsList className="grid w-full grid-cols-2">
+          <TabsList className="grid w-full grid-cols-3">
             <TabsTrigger value="recommendations">Personalized Recommendations</TabsTrigger>
             <TabsTrigger value="listing">Auto-Generate Listing</TabsTrigger>
+            <TabsTrigger value="background-removal">Background Remover</TabsTrigger>
           </TabsList>
           
           <TabsContent value="recommendations">
@@ -291,6 +351,97 @@ export default function AiFeatures() {
               </CardContent>
             </Card>
           </TabsContent>
+
+          <TabsContent value="background-removal">
+            <Card className="mt-4">
+              <CardHeader>
+                <CardTitle>Image Background Remover</CardTitle>
+                <CardDescription>
+                  Upload an image and our AI will automatically remove the background for you.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="grid gap-8 md:grid-cols-2">
+                <div className="space-y-4">
+                  <Form {...bgRemovalForm}>
+                    <form onSubmit={bgRemovalForm.handleSubmit(onBgRemovalSubmit)} className="space-y-6">
+                      <FormField
+                        control={bgRemovalForm.control}
+                        name="image"
+                        render={() => (
+                          <FormItem>
+                            <FormLabel>Image</FormLabel>
+                            <FormControl>
+                              <div
+                                className="relative flex cursor-pointer items-center justify-center rounded-lg border-2 border-dashed border-muted-foreground/50 bg-muted/20 p-6 text-center hover:bg-muted/50"
+                                onClick={() => fileInputRef.current?.click()}
+                              >
+                                {uploadedImage ? (
+                                  <Image
+                                    src={uploadedImage}
+                                    alt="Uploaded preview"
+                                    width={200}
+                                    height={200}
+                                    className="max-h-48 w-auto rounded-md object-contain"
+                                  />
+                                ) : (
+                                  <div className="text-muted-foreground">
+                                    <Upload className="mx-auto h-12 w-12" />
+                                    <p className="mt-2">Click to upload or drag & drop</p>
+                                    <p className="text-xs">PNG, JPG, WEBP</p>
+                                  </div>
+                                )}
+                                <Input
+                                  ref={fileInputRef}
+                                  type="file"
+                                  className="hidden"
+                                  accept="image/png, image/jpeg, image/webp"
+                                  onChange={handleFileChange}
+                                />
+                              </div>
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                      <Button type="submit" disabled={isBgRemovalLoading || !uploadedImage} className="w-full">
+                        {isBgRemovalLoading ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <Scissors className="mr-2 h-4 w-4" />
+                        )}
+                        Remove Background
+                      </Button>
+                    </form>
+                  </Form>
+                </div>
+                <div className="flex items-center justify-center rounded-lg border border-dashed bg-muted/50 p-6">
+                  {isBgRemovalLoading ? (
+                    <div className="text-center text-muted-foreground">
+                      <Loader2 className="mx-auto h-8 w-8 animate-spin" />
+                      <p className="mt-2">Removing background...</p>
+                    </div>
+                  ) : bgRemovalResult ? (
+                    <div className="w-full text-center">
+                      <h3 className="font-semibold text-foreground">Result:</h3>
+                      <Image
+                        src={bgRemovalResult.photoDataUri}
+                        alt="Background removed"
+                        width={200}
+                        height={200}
+                        className="mt-4 mx-auto max-h-60 w-auto rounded-md object-contain"
+                      />
+                    </div>
+                  ) : (
+                    <div className="text-center text-muted-foreground">
+                      <Wand2 className="mx-auto h-12 w-12" />
+                      <p className="mt-2">The image with the background removed will appear here.</p>
+                    </div>
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+          </TabsContent>
+
         </Tabs>
       </div>
     </section>
